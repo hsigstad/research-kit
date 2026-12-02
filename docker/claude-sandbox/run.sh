@@ -167,6 +167,39 @@ if [ -d "$SECRETS_SRC" ]; then
     SECRETS_DOCK=(-v "$SECRETS_SRC":/home/henrik/secrets:ro)
 fi
 
+# --- Keep the in-container Claude Code current -------------------------------
+# The image bakes whatever `npm install -g @anthropic-ai/claude-code`
+# (lib/install-system.sh) resolved at BUILD time, and the Apptainer path below
+# only rebuilds when the .sif is MISSING — so the sandbox stayed pinned to its
+# build-day version (2.1.201, Jul 2026) while the host kept updating. The launch
+# shell's PATH cannot help: the SIF %runscript is `exec claude "$@"`, run with
+# only the image %environment and never as a login shell, so neither the host
+# PATH nor ~/.bashrc reaches it. Bind the host's npm-GLOBAL install over the
+# image's copy instead — modern claude ships as a self-contained native ELF
+# (bin/claude.exe, no node needed), so the sandbox tracks the host's
+# auto-updates with no image rebuild. npm-global specifically, NOT
+# `command -v claude`: ~/.bashrc prepends a pinned project-local
+# node_modules/.bin that shadows it with an older build. Read-only so a
+# container-side self-update can't rewrite the host install — the host owns
+# updating. CS_CLAUDE_BIN_DIR overrides; set it to "" to keep the image's copy.
+IMAGE_CLAUDE_PKG=/usr/local/lib/node_modules/@anthropic-ai/claude-code
+if [ -z "${CS_CLAUDE_BIN_DIR+x}" ]; then
+    CS_CLAUDE_BIN_DIR=""
+    # Derive npm's global node_modules without spawning npm (~300ms per launch):
+    # the npm on PATH resolves to <global node_modules>/npm/bin/npm-cli.js.
+    NPM_BIN="$(command -v npm 2>/dev/null || true)"
+    if [ -n "$NPM_BIN" ]; then
+        NPM_CLI="$(readlink -f "$NPM_BIN")"
+        CS_CLAUDE_BIN_DIR="$(dirname "$(dirname "$(dirname "$NPM_CLI")")")/@anthropic-ai/claude-code"
+    fi
+fi
+CLAUDE_BIN_APPT=()
+CLAUDE_BIN_DOCK=()
+if [ -n "$CS_CLAUDE_BIN_DIR" ] && [ -x "$CS_CLAUDE_BIN_DIR/bin/claude.exe" ]; then
+    CLAUDE_BIN_APPT=(--bind "$CS_CLAUDE_BIN_DIR":"$IMAGE_CLAUDE_PKG":ro)
+    CLAUDE_BIN_DOCK=(-v "$CS_CLAUDE_BIN_DIR":"$IMAGE_CLAUDE_PKG":ro)
+fi
+
 if [ "$INTERACTIVE" = false ]; then
     CLAUDE_ARGS+=(-p "$CS_TASK")
 elif [ -n "${CS_SEED:-}" ]; then
@@ -216,6 +249,7 @@ if [ "$RUNTIME" = "docker" ]; then
         -v "$(pwd)":/workspace \
         "${EXTRA_BIND_DOCK[@]}" \
         "${SECRETS_DOCK[@]}" \
+        "${CLAUDE_BIN_DOCK[@]}" \
         -e R_ENVIRON_USER=/dev/null \
         -e R_LIBS_USER=/tmp/r-sandbox-libs \
         -v "$HOME/Dropbox":/home/henrik/Dropbox:ro \
@@ -301,6 +335,7 @@ exec "$RUNTIME" run \
     --bind "$(pwd)":/workspace \
     "${EXTRA_BIND_APPT[@]}" \
     "${SECRETS_APPT[@]}" \
+    "${CLAUDE_BIN_APPT[@]}" \
     "${GMAIL_BIND[@]}" \
     --env "R_ENVIRON_USER=/dev/null" \
     --env "R_LIBS_USER=/tmp/r-sandbox-libs" \
