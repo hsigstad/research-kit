@@ -58,8 +58,10 @@ still fails mechanical checks.
 
 1. **Resolve the build and sections.** Find the maintained driver `.tex` and read
    `build/paper/section_deps.json` — its top-level keys are the section slugs and
-   each entry lists that section's `type`, backing `scripts`, `figures`, `tables`.
-   This is the authoritative section list passed to the workflow. If the project
+   each entry carries `label`, `title`, `level`, `backing_scripts`, `macros`,
+   `figures`, and `inputs`. Pass the entries to the workflow as its `sections`
+   array (the workflow reads the native field names). This is the authoritative
+   section list. If the project
    has no `section_deps.json` or no `docs/validation.yaml`, it hasn't opted into
    the validation ledger — tell the user and stop (do not bootstrap mid-audit).
 

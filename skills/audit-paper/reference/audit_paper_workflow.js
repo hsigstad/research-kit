@@ -84,15 +84,26 @@ const SECTION_SCHEMA = {
 // follows the canonical validate-section procedure so logic doesn't drift,
 // but RETURNS its ledger entries instead of writing them.
 phase('Sections')
-const sectionResults = await parallel(args.sections.map((sec) => () => agent(
+const sectionResults = await parallel(args.sections.map((sec) => () => {
+  // Accept the native build/paper/section_deps.json entry shape (label,
+  // title, backing_scripts, macros, figures) with legacy fallbacks.
+  const slug    = sec.label || sec.slug || '(unknown)'
+  const heading = sec.title || sec.heading || ''
+  const stype   = sec.type || sec.level || 'unknown'
+  const scripts = sec.backing_scripts || sec.scripts || []
+  const macros  = sec.macros || []
+  const figures = sec.figures || []
+  const tables  = sec.tables || []
+  return agent(
   `You are validating ONE subsection of a paper, read-only. Do NOT write any file.
 
 Paper thesis: ${oneLiner}
-Section: ${sec.slug}${sec.heading ? ` ("${sec.heading}")` : ''} [type: ${sec.type || 'unknown'}]
+Section: ${slug}${heading ? ` ("${heading}")` : ''} [${stype}]
 Project dir: ${args.dir}
 Paper sources dir: ${paperDir}
-Backing scripts: ${JSON.stringify(sec.scripts || [])}
-Figures: ${JSON.stringify(sec.figures || [])}  Tables: ${JSON.stringify(sec.tables || [])}
+Backing scripts: ${JSON.stringify(scripts)}
+Macros defined here: ${JSON.stringify(macros)}
+Figures: ${JSON.stringify(figures)}  Tables: ${JSON.stringify(tables)}
 
 FOLLOW the canonical procedure in
   research-kit/skills/validate-section/SKILL.md
@@ -100,10 +111,10 @@ and the ledger conventions in research-kit/meta/validation_ledger.md.
 ${args.full ? 'Run every applicable check over the whole section (ignore any last_ai_pass_sha cache).' : "Honor this section's last_ai_pass_sha incremental cache if present: focus on what changed since the last pass."}
 Read this section's prose from the paper sources and read its backing scripts.
 Run every applicable check for THIS section: numerical claims vs what the
-scripts actually compute, \\macro / numbers.json freshness, figure/table values
-vs source, and any number stated in prose that no script backs. Add a light
-prose pass against research-kit/rules/writing_style.md for claims that overstate
-what the evidence shows.
+scripts actually compute, the \\macro values listed above vs numbers.json /
+source freshness, figure/table values vs source, and any number stated in prose
+that no script backs. Add a light prose pass against
+research-kit/rules/writing_style.md for claims that overstate what the evidence shows.
 
 Return structured results ONLY (no file writes): the ledger entries the skill
 should record for this section, and a findings list. Mark status cannot_verify
@@ -117,8 +128,9 @@ to regenerate from source; otherwise 'needs-judgment'. A prose number that
 disagrees with a script where the SCRIPT might be wrong, an uncited number, or
 any claim-vs-evidence gap is ALWAYS needs-judgment. When in doubt, needs-judgment.
 Be terse and specific.`,
-  { label: `section:${sec.slug}`, phase: 'Sections', schema: SECTION_SCHEMA }
-))).then((r) => r.filter(Boolean))
+    { label: `section:${slug}`, phase: 'Sections', schema: SECTION_SCHEMA }
+  )
+})).then((r) => r.filter(Boolean))
 
 // === PHASE 2 — PAPER-WIDE MECHANICAL LENSES (optional composition) =======
 // Do NOT reimplement referee-panel; CALL it. One level of nesting is allowed.
