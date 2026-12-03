@@ -232,14 +232,16 @@ if [ -z "${CS_CLAUDE_BIN+x}" ]; then
     fi
 fi
 # Report a candidate's version WITHOUT exec'ing the 420MB ELF (~1s each): the npm
-# package carries package.json, and the native installer encodes the version in its
-# path (.../versions/<v>/claude). Empty = unknown, which sorts last.
+# package carries package.json, and the native installer encodes the version in the
+# path under .../versions/. Both native layouts are accepted — the ELF named by its
+# version (.../versions/2.1.335, what `claude install` writes today) and the older
+# .../versions/<v>/claude. Empty = unknown, which sorts last.
 cs_claude_version() {
     case "$1" in
         */bin/claude.exe)
             sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
                 "${1%/bin/claude.exe}/package.json" 2>/dev/null | head -1 ;;
-        *) printf '%s\n' "$1" | sed -n 's#.*/versions/\([^/]*\)/.*#\1#p' ;;
+        *) printf '%s\n' "$1" | sed -n 's#.*/versions/\([^/]*\).*#\1#p' ;;
     esac
 }
 
