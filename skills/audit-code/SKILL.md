@@ -28,6 +28,7 @@ Output is AI-generated: verified, but triage before acting.
 - `--lanes identity,coding,...` — subset (keys: `identity`, `coding`, `grain`,
   `denominators`, `exhibits`, `build`, `readability`, `paper`).
 - `--report-only` — stop after the memo; apply nothing.
+- `--full` — skip the staleness check below.
 
 ## Flow
 
@@ -37,6 +38,10 @@ Output is AI-generated: verified, but triage before acting.
   (yours vs other sessions'). Never audit a stale tree.
 - Read `docs/decisions.md`, `docs/todo.md` and the project CLAUDE.md. Write
   the research question in one sentence.
+- **Staleness check (as `/audit-paper`).** The last memo,
+  `docs/reference/audit_code.md`, carries `audited-sha: <sha>`. Run
+  `git diff --stat <sha> HEAD -- source/ SConstruct`; if nothing changed, say
+  so and ask before spending agents (`--full` skips the question).
 - List **owned paths**: files another live session or coauthor is changing
   (check the presence list and inbox). Lanes report on them; nobody edits them.
 
@@ -84,6 +89,9 @@ agent handed a conclusion tends to confirm it). Each finding must carry
 file:line and, for data claims, a count. A skeptic per finding tries to
 refute it; survivors go to one memo with three sections: mechanical fixes,
 decisions for the author, paper text.
+
+Save the memo to `docs/reference/audit_code.md` with `audited-sha: <HEAD at
+run time>` on its first line (the anchor the next staleness check reads).
 
 ### 4. Apply, in this order
 
