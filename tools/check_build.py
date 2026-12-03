@@ -230,6 +230,28 @@ def lint_abs_paths(repo: Path, f: Findings):
 
 
 # ---------------------------------------------------------------------------
+# Version traps
+# ---------------------------------------------------------------------------
+
+BUILTIN_AGG = re.compile(r"\.(?:agg|aggregate|apply|transform)\(\s*(sum|max|min|len)\s*[,)]")
+
+
+def lint_version_traps(repo: Path, f: Findings):
+    """Python builtins passed to pandas aggregations: older pandas swapped in
+    its own method; newer pandas calls the builtin (string sum -> 0 + str
+    TypeError, NaN handling differs). Use the string name ("sum")."""
+    for p in iter_code(repo):
+        if p.suffix != ".py":
+            continue
+        rel = str(p.relative_to(repo))
+        for i, line in code_lines(read(p), p.suffix):
+            m = BUILTIN_AGG.search(line)
+            if m:
+                f.err("build.builtin-agg",
+                      f'line {i}: pandas aggregation with builtin {m.group(1)}; use "{m.group(1) if m.group(1) != "len" else "size"}"', rel)
+
+
+# ---------------------------------------------------------------------------
 # DRY: helpers outside lib/, duplicated functions
 # ---------------------------------------------------------------------------
 
@@ -298,6 +320,7 @@ def lint_repo(repo: Path, workspace: Path, dry_run: bool) -> Findings:
     lint_assemble_grain(repo, f, io)
     lint_scons(repo, f, io, dry_run)
     lint_abs_paths(repo, f)
+    lint_version_traps(repo, f)
     lint_dry(repo, f, io)
     return f
 
