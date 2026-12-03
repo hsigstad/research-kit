@@ -177,9 +177,9 @@ fi
 # PATH nor ~/.bashrc reaches it. Bind the host's npm-GLOBAL install over the
 # image's copy instead — modern claude ships as a self-contained native ELF
 # (bin/claude.exe, no node needed), so the sandbox tracks the host's
-# auto-updates with no image rebuild. npm-global specifically, NOT
-# `command -v claude`: ~/.bashrc prepends a pinned project-local
-# node_modules/.bin that shadows it with an older build. Read-only so a
+# auto-updates with no image rebuild. We look at the install locations directly,
+# NOT at `command -v claude`: ~/.bashrc may prepend a pinned project-local
+# node_modules/.bin that shadows them. Read-only so a
 # container-side self-update can't rewrite the host install — the host owns
 # updating. CS_CLAUDE_BIN_DIR overrides; set it to "" to keep the image's copy.
 #
@@ -190,11 +190,21 @@ fi
 #   - native installer (laptop): a single versioned ELF under
 #     ~/.local/share/claude/versions/, reached via the stable launcher symlink
 #     ~/.local/bin/claude -> bind that one file over the image's bin/claude.exe.
-# The npm-global dir takes precedence when present; the native ELF is the
-# fallback. CS_CLAUDE_BIN_DIR forces the dir form, CS_CLAUDE_BIN forces a single
+# Whichever candidate reports the NEWER version wins (see the version-pick note
+# below). CS_CLAUDE_BIN_DIR forces the dir form, CS_CLAUDE_BIN forces a single
 # ELF; set either to "" to keep the image's own copy.
+#
+# We bind a CACHED COPY of the chosen install, never the host install itself
+# (2026-12-03). Binding it directly made every resident sandbox hold the host's
+# bin/claude.exe open, and npm upgrades by renaming the old package dir aside and
+# then deleting it — which on NFS cannot remove an open file (it becomes an
+# undeletable .nfs* ghost), so npm's cleanup left the host install GUTTED and
+# every sandbox silently fell back to the image's build-day copy. Copying breaks
+# that coupling: the cache is keyed by version and only ever added to, so the
+# host's auto-update never has to unlink something a sandbox is running.
 IMAGE_CLAUDE_PKG=/usr/local/lib/node_modules/@anthropic-ai/claude-code
 IMAGE_CLAUDE_EXE="$IMAGE_CLAUDE_PKG/bin/claude.exe"
+CS_CLAUDE_CACHE="${CS_CLAUDE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-sandbox/versions}"
 if [ -z "${CS_CLAUDE_BIN_DIR+x}" ]; then
     CS_CLAUDE_BIN_DIR=""
     # Derive npm's global node_modules without spawning npm (~300ms per launch):
@@ -214,14 +224,94 @@ if [ -z "${CS_CLAUDE_BIN+x}" ]; then
         CS_CLAUDE_BIN="$(readlink -f "$HOME/.local/bin/claude")"
     fi
 fi
+# Report a candidate's version WITHOUT exec'ing the 420MB ELF (~1s each): the npm
+# package carries package.json, and the native installer encodes the version in its
+# path (.../versions/<v>/claude). Empty = unknown, which sorts last.
+cs_claude_version() {
+    case "$1" in
+        */bin/claude.exe)
+            sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+                "${1%/bin/claude.exe}/package.json" 2>/dev/null | head -1 ;;
+        *) printf '%s\n' "$1" | sed -n 's#.*/versions/\([^/]*\)/.*#\1#p' ;;
+    esac
+}
+
+# Pick the NEWEST working candidate rather than a fixed preference order. The old
+# code took the npm-global dir whenever it existed, so a half-installed one (see
+# the ghost note above) or an older one beat a newer install elsewhere — and did it
+# silently. Each candidate must have a RUNNABLE exe to qualify, which is what the
+# gutted install failed.
+CLAUDE_SRC=""        # host path to copy
+CLAUDE_SRC_EXE=""    # the ELF inside it, for the cache key
+CLAUDE_SRC_KIND=""   # dir | exe
+CLAUDE_SRC_VER=""
+cs_consider() {
+    local kind="$1" exe="$2" ver
+    [ -n "$exe" ] && [ -x "$exe" ] || return 0
+    ver="$(cs_claude_version "$exe")"
+    # Prefer a known version over an unknown one; otherwise newest by `sort -V`.
+    if [ -n "$CLAUDE_SRC" ]; then
+        [ -n "$ver" ] || return 0
+        if [ -n "$CLAUDE_SRC_VER" ] \
+           && [ "$(printf '%s\n%s\n' "$ver" "$CLAUDE_SRC_VER" | sort -V | tail -1)" = "$CLAUDE_SRC_VER" ]; then
+            return 0
+        fi
+    fi
+    CLAUDE_SRC_KIND="$kind"; CLAUDE_SRC_VER="$ver"; CLAUDE_SRC_EXE="$exe"
+    case "$kind" in dir) CLAUDE_SRC="${exe%/bin/claude.exe}" ;; *) CLAUDE_SRC="$exe" ;; esac
+}
+[ -n "$CS_CLAUDE_BIN_DIR" ] && cs_consider dir "$CS_CLAUDE_BIN_DIR/bin/claude.exe"
+[ -n "$CS_CLAUDE_BIN" ]     && cs_consider exe "$CS_CLAUDE_BIN"
+
 CLAUDE_BIN_APPT=()
 CLAUDE_BIN_DOCK=()
-if [ -n "$CS_CLAUDE_BIN_DIR" ] && [ -x "$CS_CLAUDE_BIN_DIR/bin/claude.exe" ]; then
-    CLAUDE_BIN_APPT=(--bind "$CS_CLAUDE_BIN_DIR":"$IMAGE_CLAUDE_PKG":ro)
-    CLAUDE_BIN_DOCK=(-v "$CS_CLAUDE_BIN_DIR":"$IMAGE_CLAUDE_PKG":ro)
-elif [ -n "$CS_CLAUDE_BIN" ] && [ -x "$CS_CLAUDE_BIN" ]; then
-    CLAUDE_BIN_APPT=(--bind "$CS_CLAUDE_BIN":"$IMAGE_CLAUDE_EXE":ro)
-    CLAUDE_BIN_DOCK=(-v "$CS_CLAUDE_BIN":"$IMAGE_CLAUDE_EXE":ro)
+if [ -n "$CLAUDE_SRC" ]; then
+    # Materialise the chosen install under the cache, then bind THAT. The slot is
+    # keyed by version when we know it and otherwise by the exe's size+mtime, so a
+    # changed install always lands in a fresh slot and an unchanged one is copied
+    # exactly once. The copy is atomic-by-rename, so a concurrent launch can never
+    # bind a half-written ELF.
+    CACHE_KEY="$CLAUDE_SRC_VER"
+    [ -n "$CACHE_KEY" ] || CACHE_KEY="$(stat -c '%s-%Y' "$CLAUDE_SRC_EXE" 2>/dev/null || echo unversioned)"
+    CACHE_SLOT="$CS_CLAUDE_CACHE/$CACHE_KEY-$CLAUDE_SRC_KIND"
+    if [ -e "$CACHE_SLOT/.complete" ]; then
+        :
+    else
+        echo "cs: caching Claude Code ${CLAUDE_SRC_VER:-(unversioned)} for the sandbox..." >&2
+        STAGE="$CACHE_SLOT.staging.$$"
+        rm -rf "$STAGE"
+        mkdir -p "$(dirname "$CACHE_SLOT")" "$STAGE"
+        if cp -a "$CLAUDE_SRC" "$STAGE/payload" 2>/dev/null && touch "$STAGE/.complete"; then
+            rm -rf "$CACHE_SLOT"
+            mv "$STAGE" "$CACHE_SLOT" 2>/dev/null || rm -rf "$STAGE"
+        else
+            rm -rf "$STAGE"
+            echo "cs: WARNING: could not cache Claude Code; using the host install directly." >&2
+            CACHE_SLOT=""
+        fi
+    fi
+    if [ -n "$CACHE_SLOT" ] && [ -e "$CACHE_SLOT/payload" ]; then
+        BIND_SRC="$CACHE_SLOT/payload"
+    else
+        BIND_SRC="$CLAUDE_SRC"
+    fi
+    case "$CLAUDE_SRC_KIND" in
+        dir) CLAUDE_BIN_APPT=(--bind "$BIND_SRC":"$IMAGE_CLAUDE_PKG":ro)
+             CLAUDE_BIN_DOCK=(-v "$BIND_SRC":"$IMAGE_CLAUDE_PKG":ro) ;;
+        exe) CLAUDE_BIN_APPT=(--bind "$BIND_SRC":"$IMAGE_CLAUDE_EXE":ro)
+             CLAUDE_BIN_DOCK=(-v "$BIND_SRC":"$IMAGE_CLAUDE_EXE":ro) ;;
+    esac
+    # Drop cache slots untouched for a fortnight so this doesn't grow without bound
+    # (~420MB/version). Failures are ignored: a slot a running sandbox still holds
+    # open simply survives to the next sweep.
+    find "$CS_CLAUDE_CACHE" -mindepth 1 -maxdepth 1 -type d -atime +14 \
+         -exec rm -rf {} + 2>/dev/null || true
+else
+    # Loud, because the silent version of this is the bug that started all of it:
+    # the sandbox keeps running the image's build-day Claude and nothing says so.
+    echo "cs: WARNING: no runnable host Claude Code found — the sandbox will use the" >&2
+    echo "    image's build-day copy, which is likely far behind. Repair with:" >&2
+    echo "      npm install -g @anthropic-ai/claude-code@latest" >&2
 fi
 
 if [ "$INTERACTIVE" = false ]; then
