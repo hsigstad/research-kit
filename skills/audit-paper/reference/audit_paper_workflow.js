@@ -20,11 +20,14 @@ export const meta = {
 //   full_suite : bool     if true, also compose the referee-panel mechanical lenses
 //   full       : bool     if true, ignore each section's last_ai_pass_sha cache
 //   referee    : object|null  { scriptPath, args } passthrough to the referee-panel workflow
-if (!args || !Array.isArray(args.sections) || !args.sections.length) {
+// The runtime may hand `args` through as a JSON string rather than an object
+// (a documented Workflow foot-gun). Normalize defensively so any caller works.
+const cfg = (typeof args === 'string' ? JSON.parse(args) : args) || {}
+if (!Array.isArray(cfg.sections) || !cfg.sections.length) {
   throw new Error('audit-paper: args.sections (from section_deps.json) is required')
 }
-const oneLiner = args.one_liner || '(no thesis one-liner supplied)'
-const paperDir = args.paper_dir || args.dir
+const oneLiner = cfg.one_liner || '(no thesis one-liner supplied)'
+const paperDir = cfg.paper_dir || cfg.dir
 
 // Shared contract so section agents return LEDGER DATA, never write it.
 // (The main session performs a single serialized write after the workflow returns —
@@ -84,7 +87,7 @@ const SECTION_SCHEMA = {
 // follows the canonical validate-section procedure so logic doesn't drift,
 // but RETURNS its ledger entries instead of writing them.
 phase('Sections')
-const sectionResults = await parallel(args.sections.map((sec) => () => {
+const sectionResults = await parallel(cfg.sections.map((sec) => () => {
   // Accept the native build/paper/section_deps.json entry shape (label,
   // title, backing_scripts, macros, figures) with legacy fallbacks.
   const slug    = sec.label || sec.slug || '(unknown)'
@@ -99,7 +102,7 @@ const sectionResults = await parallel(args.sections.map((sec) => () => {
 
 Paper thesis: ${oneLiner}
 Section: ${slug}${heading ? ` ("${heading}")` : ''} [${stype}]
-Project dir: ${args.dir}
+Project dir: ${cfg.dir}
 Paper sources dir: ${paperDir}
 Backing scripts: ${JSON.stringify(scripts)}
 Macros defined here: ${JSON.stringify(macros)}
@@ -108,7 +111,7 @@ Figures: ${JSON.stringify(figures)}  Tables: ${JSON.stringify(tables)}
 FOLLOW the canonical procedure in
   research-kit/skills/validate-section/SKILL.md
 and the ledger conventions in research-kit/meta/validation_ledger.md.
-${args.full ? 'Run every applicable check over the whole section (ignore any last_ai_pass_sha cache).' : "Honor this section's last_ai_pass_sha incremental cache if present: focus on what changed since the last pass."}
+${cfg.full ? 'Run every applicable check over the whole section (ignore any last_ai_pass_sha cache).' : "Honor this section's last_ai_pass_sha incremental cache if present: focus on what changed since the last pass."}
 Read this section's prose from the paper sources and read its backing scripts.
 Run every applicable check for THIS section: numerical claims vs what the
 scripts actually compute, the \\macro values listed above vs numbers.json /
@@ -135,10 +138,10 @@ Be terse and specific.`,
 // === PHASE 2 — PAPER-WIDE MECHANICAL LENSES (optional composition) =======
 // Do NOT reimplement referee-panel; CALL it. One level of nesting is allowed.
 let refereePanel = null
-if (args.full_suite && args.referee && args.referee.scriptPath) {
+if (cfg.full_suite && cfg.referee && cfg.referee.scriptPath) {
   phase('Paper-wide')
   try {
-    refereePanel = await workflow({ scriptPath: args.referee.scriptPath }, args.referee.args)
+    refereePanel = await workflow({ scriptPath: cfg.referee.scriptPath }, cfg.referee.args)
   } catch (e) {
     log(`referee-panel composition failed (${e.message}); continuing with section axis only`)
   }
@@ -188,7 +191,7 @@ ${JSON.stringify(allSectionFindings, null, 2)}
 ${refereeMemo}
 
 == Deterministic linters (style_lint / citations / check_macros) ==
-${args.linters || '(not supplied)'}
+${cfg.linters || '(not supplied)'}
 
 Dedup across axes. Rank blocking > major > minor. Flag convergence (an issue
 caught by more than one axis is a strong signal). End with a "Cannot verify"
