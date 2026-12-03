@@ -18,6 +18,7 @@ export const meta = {
 //   linters    : string   pre-run deterministic linter summary (style_lint/citations/
 //                          check_macros), gathered by the skill BEFORE launching
 //   full_suite : bool     if true, also compose the referee-panel mechanical lenses
+//   full       : bool     if true, ignore each section's last_ai_pass_sha cache
 //   referee    : object|null  { scriptPath, args } passthrough to the referee-panel workflow
 if (!args || !Array.isArray(args.sections) || !args.sections.length) {
   throw new Error('audit-paper: args.sections (from section_deps.json) is required')
@@ -94,8 +95,9 @@ Backing scripts: ${JSON.stringify(sec.scripts || [])}
 Figures: ${JSON.stringify(sec.figures || [])}  Tables: ${JSON.stringify(sec.tables || [])}
 
 FOLLOW the canonical procedure in
-  ${args.dir ? '' : ''}research-kit/skills/validate-section/SKILL.md
+  research-kit/skills/validate-section/SKILL.md
 and the ledger conventions in research-kit/meta/validation_ledger.md.
+${args.full ? 'Run every applicable check over the whole section (ignore any last_ai_pass_sha cache).' : "Honor this section's last_ai_pass_sha incremental cache if present: focus on what changed since the last pass."}
 Read this section's prose from the paper sources and read its backing scripts.
 Run every applicable check for THIS section: numerical claims vs what the
 scripts actually compute, \\macro / numbers.json freshness, figure/table values
