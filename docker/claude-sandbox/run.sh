@@ -198,10 +198,17 @@ fi
 # (2026-12-03). Binding it directly made every resident sandbox hold the host's
 # bin/claude.exe open, and npm upgrades by renaming the old package dir aside and
 # then deleting it — which on NFS cannot remove an open file (it becomes an
-# undeletable .nfs* ghost), so npm's cleanup left the host install GUTTED and
-# every sandbox silently fell back to the image's build-day copy. Copying breaks
-# that coupling: the cache is keyed by version and only ever added to, so the
-# host's auto-update never has to unlink something a sandbox is running.
+# undeletable .nfs* ghost), so npm's reify aborts with EBUSY and leaves the host
+# install GUTTED: the real package renamed away, a .claude-code-XXXX holding the
+# ghost, and every sandbox silently back on the image's build-day copy. Copying
+# breaks that coupling — the cache is keyed by version and only ever added to, so
+# the host's auto-update never has to unlink something a sandbox is running.
+#
+# The container's own auto-updater is switched OFF too (DISABLE_AUTOUPDATER=1 in
+# both exec paths below). It could never succeed — the image's node_modules is a
+# read-only SIF, so every attempt died with EROFS — but it retried every minute or
+# two per session, and across a dozen resident sandboxes that is a steady stream of
+# doomed `npm install --global` runs. The host owns updating, as the note above says.
 IMAGE_CLAUDE_PKG=/usr/local/lib/node_modules/@anthropic-ai/claude-code
 IMAGE_CLAUDE_EXE="$IMAGE_CLAUDE_PKG/bin/claude.exe"
 CS_CLAUDE_CACHE="${CS_CLAUDE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-sandbox/versions}"
@@ -366,6 +373,7 @@ if [ "$RUNTIME" = "docker" ]; then
         "${CLAUDE_BIN_DOCK[@]}" \
         -e R_ENVIRON_USER=/dev/null \
         -e R_LIBS_USER=/tmp/r-sandbox-libs \
+        -e DISABLE_AUTOUPDATER=1 \
         -v "$HOME/Dropbox":/home/henrik/Dropbox:ro \
         -v "$HOME/Dropbox/Transfer_Bocconi":/home/henrik/Dropbox/Transfer_Bocconi \
         -v "$HOME/Screenshots":/home/henrik/Screenshots:ro \
@@ -453,6 +461,7 @@ exec "$RUNTIME" run \
     "${GMAIL_BIND[@]}" \
     --env "R_ENVIRON_USER=/dev/null" \
     --env "R_LIBS_USER=/tmp/r-sandbox-libs" \
+    --env "DISABLE_AUTOUPDATER=1" \
     --bind "$HOME/Screenshots":/home/henrik/Screenshots:ro \
     "${DOWNLOADS_BIND[@]}" \
     --bind "$HOME/.claude":/home/henrik/.claude \
