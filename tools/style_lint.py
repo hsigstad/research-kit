@@ -240,6 +240,7 @@ def check_ai_tell(filepath: str, lines: list[tuple[int, str, str]]) -> list[Viol
         r"\bit is important to note that\b",
         r"\bit'?s worth mentioning that\b",
         r"\bsweep(?:s|ing|t)?\b",  # "sweeping p in {...}" -> "for p in {...}" (Henrik, 2026-09-03)
+        r"\bcarr(?:y|ies|ied|ying)\b",  # vague verb; prefer a precise verb (Henrik, 2026-12-03)
     ]
     # "comprehensive", "robust", and "leverage" only when used as filler
     # (not in technical contexts like "robust standard errors" or
