@@ -1,6 +1,6 @@
 ---
 name: check
-description: "Audit a project or pipeline against workspace conventions AND propose fixes for everything found. Three modes: docs (doc-contract + source/build naming), ledgers (artifacts.yaml + validation.yaml + .run.json + cross-refs), cite (citation tokens against the registry + anchors + .bib). All three are fast and deterministic. Default runs all three and proposes changes. Use when the user invokes /check, /check <mode>, /check <slug>, or asks to 'lint the docs', 'audit conventions', 'check citations', 'check the ledgers', 'clean up the docs'."
+description: "Audit a project or pipeline against workspace conventions AND propose fixes for everything found. Five modes: docs (doc-contract + source/build naming), ledgers (artifacts.yaml + validation.yaml + .run.json + cross-refs), cite (citation tokens against the registry + anchors + .bib), build (layer discipline, SCons completeness, absolute paths, duplicated helpers), paper (prose style lint + citations + number macros on the paper build). All are fast and deterministic: /check is the single home of mechanical checks, and the expensive audits (/audit-code, /audit-paper) refuse to start until the relevant /check modes have no errors. Default runs docs, ledgers, cite and build and proposes changes. Use when the user invokes /check, /check <mode>, /check <slug>, or asks to 'lint the docs', 'audit conventions', 'check citations', 'check the ledgers', 'check the build graph', 'lint the paper', 'clean up the docs'."
 disable-model-invocation: true
 ---
 
@@ -20,10 +20,20 @@ when you want a raw report for tooling or CI.
 | `docs` | doc-contract presence, todo/done hygiene, thinking.md sections, source/build naming (incl. multi-output folder), pandas merge validate=, archive.md leakage, idea frontmatter | `research-kit/tools/check_docs.py` (deterministic, <2s workspace-wide) |
 | `ledgers` | `artifacts.yaml` ↔ disk drift, `validation.yaml` pending/stale rows, `.run.json` sidecar provenance, doc ↔ artifacts.yaml cross-refs | `research-kit/tools/coverage.py` (deterministic; requires pyyaml) |
 | `cite` | `[ns:key]` citation tokens against the workspace registry, internal anchors, and `.bib` files | `research-kit/tools/citations.py` (deterministic; lint only — no manifest sync) |
+| `build` | Layer discipline per `rules/build_layers.md` (exhibits and analysis read only `build/assemble/` and terminal outputs; no stage reads a later layer; one assemble table per grain), SCons completeness (rules naming missing scripts, scripts with no rule, literal inputs missing from their rule; `--dry-run` also runs `scons -n`), machine-specific absolute paths, shared helpers outside `source/lib/`, identical function bodies across files | `research-kit/tools/check_build.py` (static, per repo ~2s; `--dry-run` slower) |
+| `paper` | Prose style (`style_lint.py`, warning and above), citations, number macros, merged into one report for the paper build | `research-kit/tools/check_paper.py <slug> [--build paper/x.tex]` (project-scoped) |
 
 For IAT (INTENT / REASONING / ASSUMES / SOURCE) comment compliance, see
 `/iat` — that audit is LLM-driven and slower, kept as its own skill so
 `/check` stays fast.
+
+**Gate contract (used by `/audit-code` and `/audit-paper`).** Every backing
+tool exits 1 when it has any *error* and 0 otherwise (warnings and info never
+fail), and `--json` prints `{"workspace": {...}, "repos": [{"scope",
+"errors", "warnings", "info"}]}` with each finding `{code, msg, path}`. A
+calling skill runs the tool with `--json`, stops on exit 1, and reports the
+`errors` list grouped by `code`. Gate modes: `/audit-code` gates on `build`
+and `docs`; `/audit-paper` gates on `paper`.
 
 For manifest regeneration (`docs/refs/manifest.toml`), see `/cite-sync` —
 that's a write action, not an audit.
@@ -37,6 +47,8 @@ that's a write action, not an audit.
 | `/check docs` | Docs mode only |
 | `/check ledgers` | Ledgers mode only |
 | `/check cite` | Citation mode only |
+| `/check build` | Build-graph mode only |
+| `/check paper [<slug>] [--build paper/x.tex]` | Paper mode (project-scoped; not in the default run) |
 | `/check <mode> <slug>` | One mode, one repo |
 | `/check --full` | Show every instance in the report (not the grouped summary) |
 | `/check --json` | Raw JSON output, no proposals — for CI, tooling, or "just tell me how dirty it is" |
@@ -52,7 +64,7 @@ with a useful message.
 
 ### 1. Resolve mode and scope
 
-- Mode: `docs`, `ledgers`, `cite`, or `all` (default). If the first
+- Mode: `docs`, `ledgers`, `cite`, `build`, `paper`, or `all` (default: docs, ledgers, cite, build — `paper` runs only when asked, since it lints prose). If the first
   positional arg matches a mode keyword, treat it as the mode; otherwise
   treat it as a slug and use mode `all`.
 - Scope: explicit slug, cwd's project, or workspace-wide if neither.
@@ -70,6 +82,12 @@ python3 $ROOT/research-kit/tools/coverage.py --project $PROJ --json
 
 # cite (lint mode; --sync is /cite-sync's responsibility)
 python3 $ROOT/research-kit/tools/citations.py [<slug>] --json
+
+# build (add --dry-run to also run `scons -n`)
+python3 $ROOT/research-kit/tools/check_build.py [<slug>] --json
+
+# paper (project-scoped)
+python3 $ROOT/research-kit/tools/check_paper.py <slug> [--build paper/x.tex] --json
 ```
 
 If any tool errors, surface the traceback — do not silently fall back. If
@@ -160,6 +178,30 @@ deterministic ones; surface the others in a **Manual review** section.
 For manifest regeneration use `/cite-sync` (write action, not part of the
 audit flow).
 
+**Build (`/check build`): plan mode for the safe fixes; manual review for the rest.**
+
+The fix often needs a judgment the static check cannot make (is a script
+without a rule dead, or live and run by hand?), so only path and declaration
+fixes are proposed as edits; everything that deletes code or moves a
+definition is manual review.
+
+| Code | Auto / manual | Default proposal |
+|---|---|---|
+| `build.absolute-path` | Auto | Replace with a path resolved from the repo (`Path(__file__).resolve().parents[k] / ...`, or a constant in the project's `path.py`/config); one shared constant per project, not per script |
+| `build.absolute-libpath` | Auto | Drop the `.libPaths(...)` line; document `R_LIBS` in the project README/CLAUDE.md |
+| `build.scons-missing-script` | Auto | Delete the SCons entry (the script is gone); if the target is still read somewhere, manual instead |
+| `build.undeclared-input` | Auto | Add the path to the script's SCons rule `source=[...]` |
+| `build.script-without-rule` | Manual | Grep for readers of its outputs. No reader → propose `git rm`. Readers → add a rule. Show the evidence for each |
+| `build.exhibit-reads-past-assemble` / `build.reads-later-layer` | Manual | Name the assemble table that should carry the column (or the layer the script belongs in); the move is a definition change |
+| `build.helper-outside-lib` | Manual | `git mv` the module to `source/lib/` and update imports (and SCons deps); propose as one batch per project |
+| `build.duplicate-function` / `build.same-name-function` | Manual | Name the shared home (`source/lib/<module>.py`) and the copies to delete; check the copies have not drifted on purpose |
+| `build.writes-other-layer` / `build.assemble-*` | Manual | Rename or move per `rules/build_layers.md` |
+
+**Paper (`/check paper`): manual review, routed.** Style findings go to
+`/style-review` or a direct edit the user approves (respect any manuscript
+freeze); cite findings use the cite table above; macro findings are fixed in
+the number-producing script, never by editing the macro file.
+
 ### 5. Closing summary
 
 Always end with:
@@ -172,6 +214,8 @@ Always end with:
   - `python3 research-kit/tools/check_docs.py [<slug>] --json`
   - `python3 research-kit/tools/coverage.py --project <path> --json`
   - `python3 research-kit/tools/citations.py [<slug>] --json`
+  - `python3 research-kit/tools/check_build.py [<slug>] --json`
+  - `python3 research-kit/tools/check_paper.py <slug> --json`
 
 ## Guardrails
 
