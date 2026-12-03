@@ -10,9 +10,9 @@ REASONING: The linters already exist (style_lint.py, citations.py,
   style_lint findings of severity "error" are errors, "warning" are warnings;
   its "info" findings are dropped (too many to gate on).
 ASSUMES: the paper build is paper/paper.tex unless --build names another
-  driver (path relative to the repo); style_lint follows \\input itself only
-  for the file it is given, so every .tex under paper/ is linted when no
-  driver is found.
+  driver (path relative to the repo). The driver and every .tex it \\inputs
+  (recursively, skipping commented-out inputs and build/ outputs) are linted;
+  with no driver, every paper/*.tex and its inputs.
 
 Exit code: 1 if any error, else 0 (as check_docs / check_build).
 JSON: {"workspace": {...}, "repos": [{"scope", "errors", "warnings", "info"}]};
@@ -26,11 +26,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-from _lint_common import Findings, WORKSPACE, emit, find_repos
+from _lint_common import Findings, WORKSPACE, emit, find_repos, read
 
 TOOLS = Path(__file__).resolve().parent
 
@@ -51,12 +52,47 @@ def merge_lint(f: Findings, payload: dict, prefix: str):
                 add(f"{prefix}.{e['code']}", e["msg"], e.get("path"))
 
 
+INPUT_RE = re.compile(r"^[^%\n]*?\\(?:input|include|subfile)\{([^}]+)\}", re.M)
+
+
+def tex_closure(repo: Path, driver: Path) -> list[Path]:
+    """The driver plus every .tex it \\inputs, recursively (commented-out
+    inputs skipped). Paths resolve against the driver's folder, then the repo."""
+    out, todo = [], [driver]
+    while todo:
+        f = todo.pop(0)
+        if f in out or not f.is_file():
+            continue
+        out.append(f)
+        for m in INPUT_RE.finditer(read(f)):
+            name = m.group(1).strip()
+            name = name if name.endswith(".tex") else name + ".tex"
+            for base in (driver.parent, repo):
+                cand = (base / name).resolve()
+                if cand.is_file():
+                    todo.append(cand)
+                    break
+    return out
+
+
 def lint_style(f: Findings, repo: Path, build: str | None):
-    targets = [build] if build else (["paper/paper.tex"] if (repo / "paper/paper.tex").exists()
-                                     else [str(p.relative_to(repo)) for p in sorted((repo / "paper").glob("*.tex"))])
-    if not targets:
-        f.note("paper.no-paper", "no paper/*.tex found; style lint skipped")
+    if build:
+        drivers = [repo / build]
+        if not drivers[0].is_file():
+            f.err("paper.build-not-found", f"--build {build} does not exist in {repo.name}")
+            return
+    elif (repo / "paper/paper.tex").is_file():
+        drivers = [repo / "paper/paper.tex"]
+    else:
+        drivers = sorted((repo / "paper").glob("*.tex"))
+    files = []
+    for d in drivers:
+        files += [p for p in tex_closure(repo, d) if p not in files]
+    files = [p for p in files if "/build/" not in str(p)]  # generated tables/macros
+    if not files:
+        f.note("paper.no-paper", "no paper .tex found; style lint skipped")
         return
+    targets = [str(p.relative_to(repo)) if p.is_relative_to(repo) else str(p) for p in files]
     out, err = run_json([sys.executable, str(TOOLS / "style_lint.py"), *targets,
                          "--format", "json", "--severity", "warning"], repo)
     if out is None:
