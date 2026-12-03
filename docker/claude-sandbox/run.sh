@@ -182,7 +182,19 @@ fi
 # node_modules/.bin that shadows it with an older build. Read-only so a
 # container-side self-update can't rewrite the host install — the host owns
 # updating. CS_CLAUDE_BIN_DIR overrides; set it to "" to keep the image's copy.
+#
+# Two host install shapes exist and BOTH are a self-contained native ELF:
+#   - npm-global package dir (educloud): <global node_modules>/@anthropic-ai/
+#     claude-code, with bin/claude.exe inside -> bind the whole dir over the
+#     image package.
+#   - native installer (laptop): a single versioned ELF under
+#     ~/.local/share/claude/versions/, reached via the stable launcher symlink
+#     ~/.local/bin/claude -> bind that one file over the image's bin/claude.exe.
+# The npm-global dir takes precedence when present; the native ELF is the
+# fallback. CS_CLAUDE_BIN_DIR forces the dir form, CS_CLAUDE_BIN forces a single
+# ELF; set either to "" to keep the image's own copy.
 IMAGE_CLAUDE_PKG=/usr/local/lib/node_modules/@anthropic-ai/claude-code
+IMAGE_CLAUDE_EXE="$IMAGE_CLAUDE_PKG/bin/claude.exe"
 if [ -z "${CS_CLAUDE_BIN_DIR+x}" ]; then
     CS_CLAUDE_BIN_DIR=""
     # Derive npm's global node_modules without spawning npm (~300ms per launch):
@@ -193,11 +205,23 @@ if [ -z "${CS_CLAUDE_BIN_DIR+x}" ]; then
         CS_CLAUDE_BIN_DIR="$(dirname "$(dirname "$(dirname "$NPM_CLI")")")/@anthropic-ai/claude-code"
     fi
 fi
+if [ -z "${CS_CLAUDE_BIN+x}" ]; then
+    CS_CLAUDE_BIN=""
+    # NOT `command -v claude`: ~/.bashrc shadows it with a pinned project-local
+    # node_modules/.bin. The installer's launcher symlink is stable and follows
+    # to the current version ELF, so this tracks the host's auto-updates.
+    if [ -x "$HOME/.local/bin/claude" ]; then
+        CS_CLAUDE_BIN="$(readlink -f "$HOME/.local/bin/claude")"
+    fi
+fi
 CLAUDE_BIN_APPT=()
 CLAUDE_BIN_DOCK=()
 if [ -n "$CS_CLAUDE_BIN_DIR" ] && [ -x "$CS_CLAUDE_BIN_DIR/bin/claude.exe" ]; then
     CLAUDE_BIN_APPT=(--bind "$CS_CLAUDE_BIN_DIR":"$IMAGE_CLAUDE_PKG":ro)
     CLAUDE_BIN_DOCK=(-v "$CS_CLAUDE_BIN_DIR":"$IMAGE_CLAUDE_PKG":ro)
+elif [ -n "$CS_CLAUDE_BIN" ] && [ -x "$CS_CLAUDE_BIN" ]; then
+    CLAUDE_BIN_APPT=(--bind "$CS_CLAUDE_BIN":"$IMAGE_CLAUDE_EXE":ro)
+    CLAUDE_BIN_DOCK=(-v "$CS_CLAUDE_BIN":"$IMAGE_CLAUDE_EXE":ro)
 fi
 
 if [ "$INTERACTIVE" = false ]; then
