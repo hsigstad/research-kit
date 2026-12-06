@@ -52,8 +52,21 @@ python3 $ROOT/research-kit/tools/check_build.py <slug> --json
 python3 $ROOT/research-kit/tools/check_docs.py <slug> --json
 ```
 
-Exit 1 = errors. Then:
-1. Show the errors grouped by code.
+Exit 1 = errors. First, sort `build.exhibit-reads-past-assemble`, the only
+error that depends on whether a script feeds the paper:
+
+- **Paper exhibit** (blocks): the script writes a file that the manuscript
+  pulls in through `\input`, `\includegraphics` or the macro/numbers file, or
+  it feeds such a file through another script. To check, grep the paper
+  sources for the script's output paths; don't trust the folder it sits in.
+- **Not a paper exhibit** (does not block): exploratory or robustness
+  analyses (`source/analysis/` scripts whose outputs only feed
+  `docs/analyses/`). Demote these errors to warnings and pass them to the
+  workflow with the others. If such a script duplicates an assemble
+  definition, the lanes still report the drift.
+
+Every other error code blocks as below. Then:
+1. Show the blocking errors grouped by code.
 2. Propose the safe fixes from the `/check` build table (absolute paths,
    undeclared SCons inputs, SCons entries for missing scripts) as one plan;
    apply after one confirmation.
@@ -61,7 +74,8 @@ Exit 1 = errors. Then:
    move) with evidence, and ask. A layer violation is fixed by moving the
    column into an assemble table, which can change results: treat it as a
    definition change.
-4. Re-run the checks. **Do not start the workflow while either has errors.**
+4. Re-run the checks. **Do not start the workflow while either has blocking
+   errors.**
    If the user wants to proceed anyway, they say so explicitly; record the
    skipped errors in the memo.
 
