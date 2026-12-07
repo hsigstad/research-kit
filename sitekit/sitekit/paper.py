@@ -116,11 +116,14 @@ def inline_footnotes(content: str, make4ht_dir: Path, base_stem: str = "paper") 
         fn_html = fn_page.read_text(encoding="utf-8")
         for m in re.finditer(
             r"<div class='footnote-text'>\s*.*?"
-            r"<a id='(fn\d+x\d+)'>.*?<sup[^>]*>(\d+)</sup></a></span>"
+            # Two make4ht mark formats: "<sup>9</sup></a>" (older) and
+            # "<a id='x..'></a> 9. </a>" (current TeX Live, no <sup>).
+            r"<a id='(fn\d+x\d+)'>(?:(?!</span>).)*?"
+            r"(?:<sup[^>]*>(\d+)</sup>|\s(\d+)\.\s*)</a></span>"
             r"(.*?)</div>",
             fn_html, re.DOTALL,
         ):
-            fn_id, fn_num, fn_body = m.group(1), m.group(2), m.group(3)
+            fn_id, fn_num, fn_body = m.group(1), m.group(2) or m.group(3), m.group(4)
             clean = re.sub(r"<span class='ecrm-\d+'>(.*?)</span>", r"\1", fn_body).strip()
             footnotes[fn_id] = (fn_num, clean)
 
@@ -221,6 +224,10 @@ def _render_paper_html(
         content = re.sub(r"<div class='thanks'>.*?</div>", "", content, flags=re.DOTALL)
 
     content = inline_footnotes(content, make4ht_dir, base_stem)
+    # make4ht writes in-paper cross-refs (footnote bodies, appendix tables) as
+    # "<stem>.html#anchor"; the page ships as index.html, so make them local.
+    content = re.sub(rf"""href=(['"]){re.escape(base_stem)}\.html#""",
+                     r"href=\1#", content)
 
     if cfg.paper_content_transform is not None:
         content = cfg.paper_content_transform(ctx, content)
