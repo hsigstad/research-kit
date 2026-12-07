@@ -54,7 +54,9 @@ dropped without losing meaning, drop it.
   show", "this study seeks to investigate", "we attempt to estimate".
 - No throat-clearing meta-talk. Don't write "the contribution of this paper
   is to ...", "this is a descriptive paper:", "in this study, we will
-  discuss". Just make the contribution.
+  discuss". Just make the contribution. This does **not** cover a section
+  opening that states the section's purpose ("This section develops a simple
+  model to organize the analysis") — that is good signposting (§8).
 - **Don't editorialize the data.** Don't tell the reader how to feel about
   the evidence. State the finding, cite the number, let the reader judge
   strength. Words to avoid as filler about your own results: *starkest*,

@@ -139,8 +139,10 @@ Findings to look for:
 - Author-coined compounds without inline gloss.
 - Formal + informal pairing for technical content.
 - Connective overuse (same connective opening multiple paragraphs).
-- Signposting bloat ("in this section, we will discuss" when the
-  heading already says it).
+- Signposting bloat — only pure heading restatement ("in this section, we
+  present the results" under a "Results" heading). A purpose opener ("This
+  section develops X to do Y", "In this section, we ask whether …") is good
+  signposting (`writing_style.md` §8): do not flag it.
 - Self-categorizing prefaces ("This is a descriptive paper:").
 - **Off-voice (only if a voice pack was loaded in 3b):** prose that satisfies the
   generic rules but doesn't match the author's exemplars — e.g. interpretation
