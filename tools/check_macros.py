@@ -52,7 +52,11 @@ def paper_tex_files(repo: Path, numbers: Path) -> list[Path]:
     paper = repo / "paper"
     if not paper.is_dir():
         return []
-    return [p for p in sorted(paper.glob("*.tex")) if p.resolve() != numbers.resolve()]
+    # paper/sections/*.tex: projects that split the body into per-section
+    # files \input by the driver (one file per section, so sessions can work
+    # on different sections without colliding).
+    files = sorted(paper.glob("*.tex")) + sorted(paper.glob("sections/*.tex"))
+    return [p for p in files if p.resolve() != numbers.resolve()]
 
 
 def lint_repo_macros(repo: Path, workspace: Path) -> Findings | None:
