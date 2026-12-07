@@ -333,6 +333,44 @@ elif [ -n "${CS_SEED:-}" ]; then
 fi
 
 # --- Session name + Remote Control -------------------------------------------
+# --- Shared workspace packages (diarios, llmkit: Python; lstools: R) ---
+# These live in <workspace>/packages, which is under /workspace only when `cs` is launched
+# at the workspace root. Bind the folder at a fixed path so every sandbox finds them, put the
+# Python ones on PYTHONPATH, and keep a persistent R library (R_LIBS_USER) that holds lstools
+# built against the image's R. ensure_lstools reinstalls it only when the lstools source or
+# the image changes (stamp = source hash + image key), so a normal launch costs nothing.
+# Projects' own fallbacks (SConstruct diarios_dir, path.py sys.path) keep working.
+PKGS_SRC="$(cd "$SCRIPT_DIR/../../.." && pwd)/packages"
+R_LIB_HOST="${CS_R_LIB:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-sandbox/r-libs}"
+mkdir -p "$R_LIB_HOST"
+PKG_BIND_APPT=(--bind "$R_LIB_HOST":/opt/r-libs)
+PKG_BIND_DOCK=(-v "$R_LIB_HOST":/opt/r-libs)
+SANDBOX_PYTHONPATH=""
+if [ -d "$PKGS_SRC" ]; then
+    PKG_BIND_APPT+=(--bind "$PKGS_SRC":/opt/pkgs)
+    PKG_BIND_DOCK+=(-v "$PKGS_SRC":/opt/pkgs)
+    SANDBOX_PYTHONPATH="/opt/pkgs/diarios:/opt/pkgs/llmkit"
+fi
+
+lstools_stamp() {
+    cat "$PKGS_SRC"/lstools/DESCRIPTION "$PKGS_SRC"/lstools/NAMESPACE \
+        "$PKGS_SRC"/lstools/R/*.R 2>/dev/null | sha1sum | cut -c1-12
+}
+# ensure_lstools <image-key> <command prefix that runs a command in the image with the binds>
+ensure_lstools() {
+    local key="$1"; shift
+    [ -d "$PKGS_SRC/lstools" ] || return 0
+    local want; want="$(lstools_stamp) $key"
+    [ "$(cat "$R_LIB_HOST/.lstools-stamp" 2>/dev/null)" = "$want" ] && return 0
+    echo "Installing lstools into the sandbox R library ($R_LIB_HOST)..."
+    if "$@" R CMD INSTALL --no-test-load --library=/opt/r-libs /opt/pkgs/lstools \
+            >"$R_LIB_HOST/.lstools-install.log" 2>&1; then
+        echo "$want" >"$R_LIB_HOST/.lstools-stamp"
+    else
+        echo "WARNING: lstools install failed; see $R_LIB_HOST/.lstools-install.log" >&2
+    fi
+}
+
 # Every launch has cwd=/workspace inside the container, so Claude would auto-derive the
 # SAME display name for all of them, leaving concurrent sessions ambiguous to address via
 # ListAgents/SendMessage. So always name the session: an explicit name (positional, -n, or
@@ -355,6 +393,8 @@ if [ "$RUNTIME" = "docker" ]; then
         echo "Building $IMAGE_NAME Docker image..."
         docker build -t "$IMAGE_NAME" "$SCRIPT_DIR"
     fi
+    ensure_lstools "$(docker image inspect -f '{{.Id}}' "$IMAGE_NAME")" \
+        docker run --rm -e R_ENVIRON_USER=/dev/null "${PKG_BIND_DOCK[@]}" "$IMAGE_NAME"
 
     WHATSAPP_MOUNT=()
     if [ -d "$HOME/whatsapp-mcp" ]; then
@@ -374,7 +414,9 @@ if [ "$RUNTIME" = "docker" ]; then
         "${SECRETS_DOCK[@]}" \
         "${CLAUDE_BIN_DOCK[@]}" \
         -e R_ENVIRON_USER=/dev/null \
-        -e R_LIBS_USER=/tmp/r-sandbox-libs \
+        -e R_LIBS_USER=/opt/r-libs \
+        -e PYTHONPATH="$SANDBOX_PYTHONPATH" \
+        "${PKG_BIND_DOCK[@]}" \
         -e DISABLE_AUTOUPDATER=1 \
         -v "$HOME/Dropbox":/home/henrik/Dropbox:ro \
         -v "$HOME/Dropbox/Transfer_Bocconi":/home/henrik/Dropbox/Transfer_Bocconi \
@@ -438,9 +480,12 @@ fi
 # $HOME, so ~/.Renviron (which pins R_LIBS_USER to ~/R_libs) and those packages
 # leak in — but ~/R_libs is built against the host's R (4.6.0) while the image
 # ships R 4.5.3, so arrow/ggplot2 fail with "undefined symbol R_MakeMissingBinding".
-# Skip the host .Renviron (it only sets R_LIBS_USER) and point R at a throwaway
-# user lib; arrow/fixest/ggplot2 resolve from the image's system library
+# Skip the host .Renviron (it only sets R_LIBS_USER) and point R at the persistent
+# sandbox user lib (/opt/r-libs, see ensure_lstools); arrow/fixest/ggplot2 resolve from the image's system library
 # (/usr/local/lib/R/site-library, populated by lib/install-r.sh). No rebuild needed.
+ensure_lstools "$(stat -c %Y "$SIF")" \
+    "$RUNTIME" exec --env R_ENVIRON_USER=/dev/null "${PKG_BIND_APPT[@]}" "$SIF"
+
 GMAIL_BIND=()
 if [ -e "$GMAIL_MCP_DIR" ]; then
     GMAIL_BIND=(--bind "$GMAIL_MCP_DIR":"$GMAIL_MCP_DIR")
@@ -462,7 +507,9 @@ exec "$RUNTIME" run \
     "${CLAUDE_BIN_APPT[@]}" \
     "${GMAIL_BIND[@]}" \
     --env "R_ENVIRON_USER=/dev/null" \
-    --env "R_LIBS_USER=/tmp/r-sandbox-libs" \
+    --env "R_LIBS_USER=/opt/r-libs" \
+    --env "PYTHONPATH=$SANDBOX_PYTHONPATH" \
+    "${PKG_BIND_APPT[@]}" \
     --env "DISABLE_AUTOUPDATER=1" \
     --bind "$HOME/Screenshots":/home/henrik/Screenshots:ro \
     "${DOWNLOADS_BIND[@]}" \

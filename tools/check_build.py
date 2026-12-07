@@ -313,6 +313,41 @@ def lint_dry(repo: Path, f: Findings, io: dict, min_lines: int = 5):
 
 # ---------------------------------------------------------------------------
 
+# Shared workspace packages a pipeline may need (research-kit/docker/claude-sandbox/run.sh
+# puts them on PYTHONPATH / R_LIBS_USER in the sandbox; the host installs them once).
+SHARED_PKGS = {
+    "diarios": ("py", re.compile(r"^\s*(?:import|from)\s+diarios\b", re.M)),
+    "llmkit": ("py", re.compile(r"^\s*(?:import|from)\s+llmkit\b", re.M)),
+    "lstools": ("R", re.compile(r"library\(\s*lstools\s*\)|lstools::")),
+}
+
+
+def lint_shared_packages(repos, wf: Findings):
+    """Error when code in the selected repos uses a shared package this
+    environment cannot load, so a missing install surfaces before a build fails."""
+    used = defaultdict(list)
+    for repo in repos:
+        for p in iter_code(repo):
+            text = read(p)
+            for name, (_, pat) in SHARED_PKGS.items():
+                if pat.search(text):
+                    used[name].append(p)
+    for name, paths in sorted(used.items()):
+        lang = SHARED_PKGS[name][0]
+        cmd = (["python3", "-c", f"import {name}"] if lang == "py"
+               else ["Rscript", "-e", f"suppressMessages(library({name}))"])
+        try:
+            ok = subprocess.run(cmd, capture_output=True, timeout=120).returncode == 0
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            ok = False
+        if not ok:
+            wf.err("env.shared-package-missing",
+                   f"{name} ({lang}) is used by {len(paths)} script(s) but cannot be "
+                   f"loaded here; see research-kit/docker/claude-sandbox/run.sh "
+                   f"(sandbox) or install it from <workspace>/packages/{name} (host)",
+                   str(paths[0]))
+
+
 def lint_repo(repo: Path, workspace: Path, dry_run: bool) -> Findings:
     f = Findings(scope=str(repo.relative_to(workspace)))
     io = {p: io_paths(p) for p in iter_code(repo)}
@@ -339,6 +374,7 @@ def main():
     if not repos:
         wf.err("workspace.no-repos", f"no repo matches {args.slug!r} under {workspace}")
     fs = [lint_repo(r, workspace, args.dry_run) for r, _ in repos if (r / "source").is_dir()]
+    lint_shared_packages([r for r, _ in repos if (r / "source").is_dir()], wf)
     emit(wf, fs, as_json=args.json, full=args.full, title="Build-graph lint report")
 
 

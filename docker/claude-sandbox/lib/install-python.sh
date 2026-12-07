@@ -42,7 +42,8 @@ python3 -m venv "$VENV_DIR"
     jupyter ipykernel notebook \
     playwright \
     google-cloud-bigquery google-cloud-storage \
-    tabulate tqdm
+    tabulate tqdm \
+    fuzzywuzzy
 
 if [ ${#EXTRA_PKGS[@]} -gt 0 ]; then
     "$VENV_DIR/bin/pip" install --no-cache-dir "${EXTRA_PKGS[@]}"
