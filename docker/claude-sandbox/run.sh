@@ -320,7 +320,8 @@ else
     # the sandbox keeps running the image's build-day Claude and nothing says so.
     echo "cs: WARNING: no runnable host Claude Code found — the sandbox will use the" >&2
     echo "    image's build-day copy, which is likely far behind. Repair with:" >&2
-    echo "      npm install -g @anthropic-ai/claude-code@latest" >&2
+    echo "      ~/.local/share/claude/versions/<any-version> install latest" >&2
+    echo "    (native build; NEVER npm install -g on the NFS home: it guts itself)" >&2
 fi
 
 if [ "$INTERACTIVE" = false ]; then
