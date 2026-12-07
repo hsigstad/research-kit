@@ -414,6 +414,7 @@ if [ "$RUNTIME" = "docker" ]; then
         "${SECRETS_DOCK[@]}" \
         "${CLAUDE_BIN_DOCK[@]}" \
         -e R_ENVIRON_USER=/dev/null \
+        -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 \
         -e R_LIBS_USER=/opt/r-libs \
         -e PYTHONPATH="$SANDBOX_PYTHONPATH" \
         "${PKG_BIND_DOCK[@]}" \
@@ -476,6 +477,9 @@ if [ ! -f "$SIF" ]; then
     echo "Built $SIF"
 fi
 
+# Locale: the host's LANG (en_US.UTF-8) is not generated in the image, so R fell back
+# to plain C with seven 'Setting LC_* failed' warnings; C.UTF-8 ships in the image.
+#
 # Decouple the container's R from the host home R library. Apptainer auto-mounts
 # $HOME, so ~/.Renviron (which pins R_LIBS_USER to ~/R_libs) and those packages
 # leak in — but ~/R_libs is built against the host's R (4.6.0) while the image
@@ -507,6 +511,7 @@ exec "$RUNTIME" run \
     "${CLAUDE_BIN_APPT[@]}" \
     "${GMAIL_BIND[@]}" \
     --env "R_ENVIRON_USER=/dev/null" \
+    --env "LANG=C.UTF-8" --env "LC_ALL=C.UTF-8" \
     --env "R_LIBS_USER=/opt/r-libs" \
     --env "PYTHONPATH=$SANDBOX_PYTHONPATH" \
     "${PKG_BIND_APPT[@]}" \
