@@ -125,6 +125,13 @@ def inline_footnotes(content: str, make4ht_dir: Path, base_stem: str = "paper") 
         ):
             fn_id, fn_num, fn_body = m.group(1), m.group(2) or m.group(3), m.group(4)
             clean = re.sub(r"<span class='ecrm-\d+'>(.*?)</span>", r"\1", fn_body).strip()
+            # The footnote body carries tex4ht's paragraph tags (at least a
+            # trailing </p>). Inside the inline tooltip span a </p> closes the
+            # *enclosing* body paragraph, so the browser starts a new block
+            # right after the mark ("case²" newline "."). Tooltips are inline:
+            # turn paragraph breaks into spaces and drop the tags.
+            clean = re.sub(r"</p>\s*<p[^>]*>", " ", clean)
+            clean = re.sub(r"</?p(?:\s[^>]*)?>", "", clean).strip()
             footnotes[fn_id] = (fn_num, clean)
 
     if not footnotes:
