@@ -133,6 +133,12 @@ def inline_footnotes(content: str, make4ht_dir: Path, base_stem: str = "paper") 
     def _replace_fn(m: re.Match) -> str:
         href = m.group(1)
         sup = m.group(2)
+        anchor = (m.group(3) or "").strip()
+        ws, punct = m.group(4), m.group(5)
+        # tex4ht emits a newline after the mark's anchor, so a footnote that
+        # ends a sentence renders as "case² ." -- drop the whitespace when
+        # punctuation follows directly in the source.
+        tail = anchor + punct if punct else (m.group(3) or "") + ws
         fn_id = href.split("#")[-1] if "#" in href else ""
         if fn_id in footnotes:
             _num, body = footnotes[fn_id]
@@ -141,11 +147,12 @@ def inline_footnotes(content: str, make4ht_dir: Path, base_stem: str = "paper") 
                 f'<sup class="textsuperscript">{sup}</sup>'
                 f'<span class="fn-tooltip">{body}</span>'
                 f'</span>'
-            )
+            ) + tail
         return m.group(0)
 
     return re.sub(
-        r"""<span class=['"]footnote-mark['"]><a\s*\n?href=['"]([^'"]+)['"]><sup class=['"]textsuperscript['"]>(\d+)</sup></a></span>""",
+        r"""<span class=['"]footnote-mark['"]><a\s*\n?href=['"]([^'"]+)['"]><sup class=['"]textsuperscript['"]>(\d+)</sup></a></span>"""
+        r"""(\s*<a id=['"][^'"]+['"]></a>)?(\s*)([.,;:!?)]?)""",
         _replace_fn, content,
     )
 
