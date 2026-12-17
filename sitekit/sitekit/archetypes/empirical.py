@@ -540,9 +540,13 @@ def _build_source_pages_perline(ctx: BuildContext) -> int:
         rel = path.relative_to(ctx.project_root)
         if "__pycache__" in rel.parts or rel.parts[:2] == ("source", "site"):
             continue
-        if path.name in seen:
+        # Key on the resolved path (dedupes symlinks only). Keying on the bare
+        # file name silently dropped same-named scripts in different folders
+        # (e.g. source/clean/pedido.py vs source/merge/pedido.py).
+        key = str(path.resolve())
+        if key in seen:
             continue
-        seen[path.name] = path
+        seen[key] = path
 
     formatter = None
     if _PYGMENTS:
